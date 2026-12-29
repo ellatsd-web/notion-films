@@ -1,5 +1,5 @@
-import datetime
 import os
+import time
 import requests
 
 NOTION_TOKEN = os.environ["NOTION_TOKEN"]
@@ -13,25 +13,28 @@ NOTION_HEADERS = {
 }
 
 
-def current_week_rank(total: int = 250) -> int:
-    week_num = int(datetime.datetime.now(datetime.timezone.utc).timestamp() // 604800)
-    return (week_num % total) + 1
-
-
-def find_movie_page_by_rank(rank: int):
+def fetch_all_movie_pages():
     url = f"https://api.notion.com/v1/databases/{MOVIES_DB_ID}/query"
-    payload = {
-        "filter": {
-            "property": "Rang",
-            "number": {"equals": rank},
-        }
-    }
-    res = requests.post(url, headers=NOTION_HEADERS, json=payload, timeout=20)
-    if not res.ok:
-        print("Notion error:", res.status_code, res.text)
-    res.raise_for_status()
-    results = res.json().get("results", [])
-    return results[0] if results else None
+    pages = []
+    start_cursor = None
+
+    while True:
+        payload = {"page_size": 100}
+        if start_cursor:
+            payload["start_cursor"] = start_cursor
+
+        res = requests.post(url, headers=NOTION_HEADERS, json=payload, timeout=20)
+        if not res.ok:
+            print("Notion query error:", res.status_code, res.text)
+        res.raise_for_status()
+
+        data = res.json()
+        pages.extend(data.get("results", []))
+        if not data.get("has_more"):
+            break
+        start_cursor = data.get("next_cursor")
+
+    return pages
 
 
 def get_fr_vod_providers(title: str, year: int | None) -> str:
@@ -42,6 +45,7 @@ def get_fr_vod_providers(title: str, year: int | None) -> str:
     }
     if year:
         params["year"] = year
+
     r = requests.get("https://api.themoviedb.org/3/search/movie", params=params, timeout=20)
     r.raise_for_status()
     results = r.json().get("results", [])
@@ -84,24 +88,28 @@ def update_notion_vod(page_id: str, vod_text: str):
 
 
 def main():
-    rank = current_week_rank(250)
-    print(f"Film de la semaine : rang #{rank}")
-    page = find_movie_page_by_rank(rank)
-    if not page:
-        print(f"Aucune fiche trouvée pour le rang #{rank}")
-        return
+    pages = fetch_all_movie_pages()
+    print(f"Fiches récupérées : {len(pages)}")
 
-    props = page.get("properties", {})
-    title_list = props.get("Titre", {}).get("title", [])
-    title = "".join(t.get("plain_text", "") for t in title_list).strip()
-    year = props.get("Année", {}).get("number")
+    updated = 0
+    for idx, page in enumerate(pages, start=1):
+        props = page.get("properties", {})
+        rank = props.get("Rang", {}).get("number")
+        title_list = props.get("Titre", {}).get("title", [])
+        title = "".join(t.get("plain_text", "") for t in title_list).strip()
+        year = props.get("Année", {}).get("number")
 
-    print(f"Recherche VOD FR pour : {title} ({year})")
-    vod_text = get_fr_vod_providers(title, year)
-    print(f"Résultat : {vod_text}")
+        if not title:
+            print(f"[{idx}/{len(pages)}] Rang #{rank} : titre vide, ignoré.")
+            continue
 
-    update_notion_vod(page["id"], vod_text)
-    print("Notion mis à jour avec succès !")
+        vod_text = get_fr_vod_providers(title, year)
+        update_notion_vod(page["id"], vod_text)
+        updated += 1
+        print(f"[{idx}/{len(pages)}] #{rank} {title} ({year}) -> {vod_text}")
+        time.sleep(0.25)
+
+    print(f"Terminé : {updated} fiches mises à jour.")
 
 
 if __name__ == "__main__":
