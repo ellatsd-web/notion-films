@@ -12,22 +12,27 @@ NOTION_HEADERS = {
     "Content-Type": "application/json",
 }
 
+
 def current_week_rank(total: int = 250) -> int:
     week_num = int(datetime.datetime.now(datetime.timezone.utc).timestamp() // 604800)
     return (week_num % total) + 1
+
 
 def find_movie_page_by_rank(rank: int):
     url = f"https://api.notion.com/v1/databases/{MOVIES_DB_ID}/query"
     payload = {
         "filter": {
             "property": "Rang",
-            "number": {"equals": rank}
+            "number": {"equals": rank},
         }
     }
     res = requests.post(url, headers=NOTION_HEADERS, json=payload, timeout=20)
+    if not res.ok:
+        print("Notion error:", res.status_code, res.text)
     res.raise_for_status()
     results = res.json().get("results", [])
     return results[0] if results else None
+
 
 def get_fr_vod_providers(title: str, year: int | None) -> str:
     params = {
@@ -62,17 +67,21 @@ def get_fr_vod_providers(title: str, year: int | None) -> str:
 
     return "Non dispo en SVOD/location FR"
 
+
 def update_notion_vod(page_id: str, vod_text: str):
     url = f"https://api.notion.com/v1/pages/{page_id}"
     payload = {
         "properties": {
             "Plateforme VOD": {
-                "rich_text": [{"text": {"content": vod_text}}]
+                "rich_text": [{"text": {"content": vod_text}}],
             }
         }
     }
     res = requests.patch(url, headers=NOTION_HEADERS, json=payload, timeout=20)
+    if not res.ok:
+        print("Notion update error:", res.status_code, res.text)
     res.raise_for_status()
+
 
 def main():
     rank = current_week_rank(250)
@@ -93,6 +102,7 @@ def main():
 
     update_notion_vod(page["id"], vod_text)
     print("Notion mis à jour avec succès !")
+
 
 if __name__ == "__main__":
     main()
